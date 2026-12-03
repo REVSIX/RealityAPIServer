@@ -6,7 +6,7 @@ Use the Reality API preview checkout at `C:\Users\rauna\Documents\RealityAPI-Go2
 
 1. [Pivot PR #20](https://github.com/REVSIX/Pivot/pull/20) covers Explorer context menus and folder selection. Open `model/Coach.java`, select `service`, and use **Command palette → New Folder**. Enter a new name such as `review-tests`. Confirm the folder appears under `service` and `Coach.java` stays open. Right-click the file and folder to check their distinct menus.
 2. [Pivot PR #21](https://github.com/REVSIX/Pivot/pull/21) adds the follow camera. Run `pivot_go2.py` in Latest Preview. In **Simulation options**, choose **Follow robot root**. Enable the four `Go2/` channels with **Select channels**.
-3. [Pivot PR #22](https://github.com/REVSIX/Pivot/pull/22) upgrades the dependencies. Verify MuJoCo reports 4.1.0 in the Go2 run and that Export MCAP works.
+3. [Pivot PR #22](https://github.com/REVSIX/Pivot/pull/22) upgrades the dependencies. Verify MuJoCo reports 4.1.0 in the Go2 run and that Export MCAP works. The Preview capture was read back with indexed MCAP and contained all five Go2 signals, including the connection flag.
 
 The installed release and Latest Preview use distinct launchers and profiles. Review in **Pivot Latest Preview**. Keep the 0.5.0 version bump, tag, and release for after the user's approval.
 
@@ -54,7 +54,7 @@ For a planner acceptance run, verify a clear route first. Then choose a goal beh
 
 ## Regression results
 
-The direct simulation passed all four bridge checks. The existing Reality API suite has two failures reproduced on its original branch. 	esting/test_dog.py imports the removed DOG_START constant, and 	est_occupancy_grid_per_device_type receives an empty grid. The other 64 tests passed when the failing dog test module was excluded.
+Both the direct simulation and the actual Jazzy planner passed arrival, cancellation, stale-pose, and disconnect checks. The planner also took the route from approximately (1.32, 13.99) to (4.60, 10.80), arrived within 0.32 m, and kept its center 0.21 m from pillar B at the closest sampled position. The maximum deviation from the direct line was 0.95 m. These are kinematic simulation measurements. The existing Reality API suite has two failures reproduced on its original branch. 	esting/test_dog.py imports the removed DOG_START constant, and 	est_occupancy_grid_per_device_type receives an empty grid. The other 64 tests passed when the failing dog test module was excluded.
 
 ## Release handoff
 
