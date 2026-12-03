@@ -229,3 +229,6 @@ node_modules/
 
 # Vim swap file
 clients/turtlebot/turtlebot/.coordinate_node.py.swp
+
+# Local Menagerie checkout for the Go2 viewer
+.go2-assets/

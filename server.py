@@ -3,11 +3,14 @@
 """Reality API websocket server."""
 
 import asyncio
+import argparse
 import json
+import re
 import subprocess
 import sys
 import traceback
 from datetime import datetime
+from http import HTTPStatus
 from pathlib import Path
 
 from google.protobuf.empty_pb2 import Empty
@@ -165,21 +168,52 @@ def handle_text_control(message: str) -> dict:
         return {"id": request_id, "ok": False, "error": str(exc)}
 
 
-async def handler(websocket):
-    async for message in websocket:
-        if isinstance(message, str):
-            await websocket.send(json.dumps(handle_text_control(message)))
-            continue
+async def handler(websocket, simulation=None):
+    try:
+        async for message in websocket:
+            if isinstance(message, str):
+                if simulation is None:
+                    response = handle_text_control(message)
+                else:
+                    response = simulation_control(websocket, simulation, message)
+                await websocket.send(json.dumps(response, allow_nan=False))
+                continue
 
-        req = ServerRequest()
-        try:
-            req.ParseFromString(message)  # decode
-        except DecodeError:
-            print("[!] ignoring frame that is not a ServerRequest")
-            continue
+            req = ServerRequest()
+            try:
+                req.ParseFromString(message)  # decode
+            except DecodeError:
+                print("[!] ignoring frame that is not a ServerRequest")
+                continue
 
-        ret = handle_request(req)
-        await websocket.send(ret.SerializeToString())  # encode + send binary
+            ret = handle_request(req)
+            await websocket.send(ret.SerializeToString())  # encode + send binary
+    finally:
+        if simulation and simulation.owner is websocket:
+            simulation.owner = None
+            if simulation.bridge.status == "moving":
+                simulation.bridge.halt("controller disconnected")
+
+
+def simulation_control(websocket, simulation, raw):
+    request_id = None
+    try:
+        request = json.loads(raw)
+        if not isinstance(request, dict):
+            raise ValueError("Expected an object")
+        request_id = request.get("id")
+        action = request.get("action")
+        if not isinstance(action, str) or not action.startswith("go2_"):
+            return handle_text_control(raw)
+        origin = websocket.request.headers.get("Origin")
+        if origin and not re.fullmatch(r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?", origin):
+            raise ValueError("Simulation controls require a localhost dashboard.")
+        response = simulation.handle(request)
+        if action == "go2_goal":
+            simulation.owner = websocket
+        return {"id": request_id, **response}
+    except (TypeError, ValueError) as exc:
+        return {"id": request_id, "ok": False, "error": str(exc)}
 
 
 async def monitor(device_map: Map):
@@ -203,20 +237,47 @@ async def save_occupancy(device_map: Map):
         await asyncio.sleep(OCCUPANCY_SAVE_INTERVAL)
 
 
-async def main():
+async def main(host=HOST, port=PORT, simulation_mode=None):
+    simulation = None
+    if simulation_mode:
+        from go2_sim import Go2Simulation
+
+        if host != "127.0.0.1":
+            raise ValueError("The Go2 simulation must listen on 127.0.0.1.")
+        simulation = Go2Simulation(planner=simulation_mode == "planner")
+
+    async def receive(websocket):
+        await handler(websocket, simulation)
+
+    def http_state(connection, request):
+        if simulation and request.path == "/go2/state":
+            response = connection.respond(HTTPStatus.OK, json.dumps(simulation.bridge.snapshot()))
+            response.headers["Content-Type"] = "application/json"
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        return None
+
     monitor_task = asyncio.create_task(monitor(server_map))
-    save_task = asyncio.create_task(save_occupancy(server_map))
+    runtime = asyncio.create_task(simulation.spin() if simulation else save_occupancy(server_map))
     try:
-        async with serve(handler, HOST, PORT, compression=None) as server:
-            print(f"realityapi server on ws://{HOST}:{PORT}")
+        async with serve(receive, host, port, compression=None, process_request=http_state) as server:
+            print(f"realityapi server on ws://{host}:{port}", flush=True)
             await server.serve_forever()
     finally:
         monitor_task.cancel()
-        save_task.cancel()
-        # Keep whatever changed since the last periodic save.
-        for grid in server_map.occupancy_grids():
-            grid.save()
+        runtime.cancel()
+        await asyncio.gather(monitor_task, runtime, return_exceptions=True)
+        if simulation:
+            simulation.close()
+        else:
+            for grid in server_map.occupancy_grids():
+                grid.save()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--host")
+    cli.add_argument("--port", type=int, default=PORT)
+    cli.add_argument("--go2-sim", choices=("direct", "planner"))
+    options = cli.parse_args()
+    asyncio.run(main(options.host or ("127.0.0.1" if options.go2_sim else HOST), options.port, options.go2_sim))

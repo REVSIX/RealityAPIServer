@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Robot Room</title>
-  <link rel="stylesheet" href="style.css?v=27" />
+  <link rel="stylesheet" href="style.css?v=28" />
 
   <script type="importmap">
       {
@@ -39,6 +39,7 @@
 
     <aside class="dashboard" aria-labelledby="dashboard-title">
       <h1 id="dashboard-title">DASHBOARD</h1>
+      <a href="?simulation=1">Go2 simulation</a>
       <button id="clear-scan" type="button">Clear accumulated scan</button>
       <button id="download-scan" type="button">Download accumulated scan</button>
       <button id="save-rmse-histogram" type="button">Save RMSE histogram</button>
@@ -54,7 +55,13 @@
     </aside>
   </main>
 
-  <script type="module" src="main.js?v=29"></script>
+  <script type="module">
+    const simulation = new URLSearchParams(location.search).get("simulation") === "1";
+    import(simulation ? "./go2-simulation.js" : "./main.js?v=29").catch(error => {
+      const status = document.getElementById("go2-status") || document.getElementById("rmse-status");
+      status.textContent = error.message;
+    });
+  </script>
 </body>
 
 </html>

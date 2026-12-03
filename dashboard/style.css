@@ -306,3 +306,12 @@ body {
     overflow-y: auto;
   }
 }
+.go2-map { min-height: 360px; background: #0b1820; border-radius: 12px; overflow: hidden; }
+.go2-map canvas { display: block; height: 100%; width: 100%; min-height: 360px; cursor: crosshair; touch-action: none; }
+.go2-controls { display: flex; flex-direction: column; gap: 12px; }
+.go2-controls h1, .go2-controls p { margin: 0; }
+.go2-controls a { color: inherit; width: fit-content; }
+.go2-label { color: #6dd7c3; letter-spacing: .08em; }
+.go2-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.go2-actions input { min-width: 0; width: 100%; }
+.go2-controls details button { margin-top: 8px; }
