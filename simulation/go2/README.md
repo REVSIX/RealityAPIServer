@@ -85,7 +85,7 @@ Start with [Unitree RL MJLab](https://github.com/unitreerobotics/unitree_rl_mjla
 nvidia-smi
 python -c 'import torch; print(torch.cuda.get_device_name(0), torch.ones(1, device="cuda"))'
 python scripts/list_envs.py
-python scripts/train.py Unitree-Go2-Flat --env.scene.num-envs=256 --agent.max-iterations=50
+python scripts/train.py Unitree-GO2-Flat --env.scene.num-envs=256 --agent.max-iterations=50
 ```
 
 The stock task is a bare-Go2 training smoke test. Save the checkpoint and exported ONNX together with the environment and deployment configuration. The Reality API adapter for the current public ONNX file expects that file's joint order, observations, action scaling and gains. Compare the exported model's contract before loading a newly trained policy. The loaded EDU Plus training task still needs the mounted D1-550, lidar, bracket and compute payload modeled.
