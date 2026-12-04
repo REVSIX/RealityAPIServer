@@ -191,8 +191,8 @@ async def handler(websocket, simulation=None):
     finally:
         if simulation and simulation.owner is websocket:
             simulation.owner = None
-            if simulation.bridge.status == "moving":
-                simulation.bridge.halt("controller disconnected")
+            if simulation.current:
+                simulation.halt("controller disconnected")
 
 
 def simulation_control(websocket, simulation, raw):
@@ -209,7 +209,7 @@ def simulation_control(websocket, simulation, raw):
         if origin and not re.fullmatch(r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?", origin):
             raise ValueError("Simulation controls require a localhost dashboard.")
         response = simulation.handle(request)
-        if action == "go2_goal":
+        if action in ("go2_goal", "go2_action", "go2_plan"):
             simulation.owner = websocket
         return {"id": request_id, **response}
     except (TypeError, ValueError) as exc:
@@ -237,21 +237,21 @@ async def save_occupancy(device_map: Map):
         await asyncio.sleep(OCCUPANCY_SAVE_INTERVAL)
 
 
-async def main(host=HOST, port=PORT, simulation_mode=None):
+async def main(host=HOST, port=PORT, simulation_mode=None, simulation_options=None):
     simulation = None
     if simulation_mode:
         from go2_sim import Go2Simulation
 
         if host != "127.0.0.1":
             raise ValueError("The Go2 simulation must listen on 127.0.0.1.")
-        simulation = Go2Simulation(planner=simulation_mode == "planner")
+        simulation = Go2Simulation(planner=simulation_mode == "planner", **(simulation_options or {}))
 
     async def receive(websocket):
         await handler(websocket, simulation)
 
     def http_state(connection, request):
         if simulation and request.path == "/go2/state":
-            response = connection.respond(HTTPStatus.OK, json.dumps(simulation.bridge.snapshot()))
+            response = connection.respond(HTTPStatus.OK, json.dumps(simulation.snapshot(), allow_nan=False))
             response.headers["Content-Type"] = "application/json"
             response.headers["Cache-Control"] = "no-store"
             return response
@@ -279,5 +279,22 @@ if __name__ == "__main__":
     cli.add_argument("--host")
     cli.add_argument("--port", type=int, default=PORT)
     cli.add_argument("--go2-sim", choices=("direct", "planner"))
+    cli.add_argument("--go2-backend", choices=("kinematic", "physics"), default="kinematic")
+    cli.add_argument("--go2-preset", choices=("demo", "high-fidelity"), default="demo")
+    cli.add_argument("--go2-terrain", choices=("flat", "ramp"), default="flat")
+    cli.add_argument("--go2-lidar-noise", type=float, default=0., help="Lidar standard deviation in meters")
+    cli.add_argument("--go2-lidar-dropout", type=float, default=0., help="Fraction of simulated scans lost")
+    cli.add_argument("--go2-lidar-latency", type=float, default=0., help="Lidar latency in seconds")
+    cli.add_argument("--go2-fixed-clearance", action="store_true")
     options = cli.parse_args()
-    asyncio.run(main(options.host or ("127.0.0.1" if options.go2_sim else HOST), options.port, options.go2_sim))
+    if not (0 <= options.go2_lidar_noise <= 0.3 and 0 <= options.go2_lidar_dropout <= 1
+            and 0 <= options.go2_lidar_latency <= 1):
+        cli.error("Expected lidar noise in [0, 0.3], dropout in [0, 1], and latency in [0, 1].")
+    simulation_options = {
+        "physics": options.go2_backend == "physics", "preset": options.go2_preset,
+        "terrain": options.go2_terrain, "noise": options.go2_lidar_noise,
+        "dropout": options.go2_lidar_dropout, "latency": options.go2_lidar_latency,
+        "adaptive": not options.go2_fixed_clearance,
+    }
+    asyncio.run(main(options.host or ("127.0.0.1" if options.go2_sim else HOST), options.port,
+                     options.go2_sim, simulation_options))

@@ -10,18 +10,37 @@ panel.innerHTML = `
   <aside class="dashboard go2-controls">
     <a href="./">Robot Room</a>
     <strong class="go2-label">SIMULATION</strong>
-    <h1>Go2 goals</h1>
+    <h1>Go2 mission</h1>
     <p id="go2-status" role="status">Connecting…</p>
     <p id="go2-position"></p>
     <p id="go2-target">Choose a point on the map or Home.</p>
     <div class="go2-actions"><button id="go2-home">Home</button><button id="go2-send" disabled>Send goal</button><button id="go2-cancel" disabled>Cancel</button></div>
-    <form id="go2-input"><label for="go2-text">Text goal</label>
-      <div class="go2-actions"><input id="go2-text" placeholder="go home" autocomplete="off"><button>Send text goal</button></div>
+    <section id="go2-mission" hidden aria-labelledby="go2-sequence-heading">
+      <h2 id="go2-sequence-heading">Sequence</h2>
+      <label for="go2-motion">Motion</label>
+      <select id="go2-motion"></select>
+      <div class="go2-actions">
+        <button id="go2-play">Play now</button>
+        <button id="go2-add-motion">Queue motion</button>
+        <button id="go2-add-goal">Queue target</button>
+      </div>
+      <ol id="go2-steps"></ol>
+      <div class="go2-actions">
+        <button id="go2-run">Run sequence</button>
+        <button id="go2-clear">Clear</button>
+      </div>
+      <p id="go2-active"></p>
+    </section>
+    <form id="go2-input"><label for="go2-text">Text command</label>
+      <div class="go2-actions"><input id="go2-text" placeholder="go home, wave, or heart" autocomplete="off"><button>Send command</button></div>
     </form>
     <details><summary>Test the connection</summary>
       <button id="go2-pose">Pause pose feed</button>
       <button id="go2-socket">Disconnect controller</button>
+      <button id="go2-relocalize" hidden>Test localization recovery</button>
+      <button id="go2-reset" hidden>Reset virtual robot</button>
     </details>
+    <label id="go2-map-control" hidden><input type="checkbox" id="go2-show-map"> Show mapped cells</label>
   </aside>`;
 const el = id => document.getElementById(id);
 const canvas = panel.querySelector("canvas");
@@ -41,6 +60,11 @@ let sequence = 0;
 let posePaused = false;
 let dragging = false;
 const replies = new Map();
+const draft = [];
+let availableActions = [];
+let mapRevision = "0";
+let cellSize = 0;
+let mapped = new Map();
 
 function scale() {
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -70,10 +94,19 @@ function draw() {
   }
   ctx.lineWidth = 1.5;
   line(layout.room, "#558894", "#152e37");
+  if (el("go2-show-map").checked) {
+    for (const [x, y, probability] of mapped.values()) {
+      if (Math.abs(probability - 0.5) < 0.1) continue;
+      ctx.fillStyle = probability > 0.5 ? "rgba(255, 174, 107, .62)" : "rgba(99, 195, 170, .12)";
+      ctx.fillRect(...screen([x * cellSize, (y + 1) * cellSize]), cellSize * unit, cellSize * unit);
+    }
+  }
   for (const obstacle of layout.obstacles) line(obstacle.polygon, "#65838a", "#29444e");
   ctx.lineWidth = 2;
   line(state?.trail || [], "#79dbdc");
   marker(home, "#7aa6ff", 4);
+  if (state?.physics) marker(state.physics.qpos.slice(0, 2), "#c0b0eb", 3);
+  for (const step of draft) if (step.kind === "goal") marker([step.x, step.y], "#899ad2", 4);
   if (state?.goal) marker(state.goal, "#f6bc70", 6);
   if (selected) {
     const [x, y] = screen(selected);
@@ -106,14 +139,50 @@ function render() {
   const connected = socket?.readyState === WebSocket.OPEN;
   const status = state ? state.status + (state.stale && state.status !== "stale pose" ? " · pose feed stale" : "") : "Waiting for simulated pose";
   el("go2-status").textContent = errorMessage || (connected ? status : "Controller disconnected");
+  const isPhysics = state?.backend === "physics";
   el("go2-position").textContent = state?.pose
-    ? `${state.mode === "planner" ? "ROS planner" : "Waypoint follower"} · ${state.pose.speed.toFixed(2)} m/s`
+    ? `${state.mode === "planner" ? "ROS planner" : "Waypoint follower"} · ${isPhysics ? "MuJoCo" : "Kinematic"} · ${state.pose.speed.toFixed(2)} m/s`
     : "";
-  send.disabled = !connected || !selected || !state || state.stale;
-  cancel.disabled = !connected || state?.status !== "moving";
+  send.disabled = !connected || !selected || !state || state.stale || state.physics?.fallen;
+  cancel.disabled = !connected || !state?.active;
   pause.disabled = !connected;
   connection.textContent = connected ? "Disconnect controller" : "Reconnect controller";
+  el("go2-mission").hidden = !isPhysics;
+  el("go2-map-control").hidden = !isPhysics;
+  el("go2-relocalize").hidden = !isPhysics;
+  el("go2-reset").hidden = !isPhysics;
+  el("go2-relocalize").disabled = !connected || !!state?.active;
+  el("go2-reset").disabled = !connected;
+  if (isPhysics && availableActions.length === 0) {
+    availableActions = state.actions;
+    el("go2-motion").replaceChildren(...availableActions.map(item => new Option(item.label, item.name)));
+  }
+  el("go2-add-goal").disabled = !selected || draft.length >= 20;
+  el("go2-add-motion").disabled = !availableActions.length || draft.length >= 20;
+  el("go2-play").disabled = !connected || !availableActions.length || state?.stale || state?.physics?.fallen;
+  el("go2-run").disabled = !connected || !draft.length || state?.stale || state?.physics?.fallen;
+  el("go2-clear").disabled = !draft.length;
+  el("go2-active").textContent = state?.active
+    ? `${labelStep(state.active)} · ${state.queue.length} pending` : "";
   draw();
+}
+
+function labelStep(step) {
+  return step.kind === "goal" ? `Go to ${step.x.toFixed(2)}, ${step.y.toFixed(2)} m`
+    : availableActions.find(item => item.name === step.name)?.label || step.name;
+}
+
+function updateDraft() {
+  el("go2-steps").replaceChildren(...draft.map((step, index) => {
+    const item = document.createElement("li");
+    const remove = document.createElement("button");
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove step ${index + 1}`);
+    remove.onclick = () => { draft.splice(index, 1); updateDraft(); };
+    item.append(labelStep(step), remove);
+    return item;
+  }));
+  render();
 }
 function request(action, fields = {}) {
   return new Promise((resolve, reject) => {
@@ -122,7 +191,10 @@ function request(action, fields = {}) {
     const timeout = setTimeout(() => { replies.delete(id); reject(new Error("The simulation server did not respond.")); }, 1500);
     replies.set(id, message => {
       clearTimeout(timeout);
-      if (message.ok) { state = message.state; resolve(); }
+      if (message.ok) {
+        if (message.state) state = message.state;
+        resolve(message);
+      }
       else reject(new Error(message.error));
     });
     socket.send(JSON.stringify({ id, action, ...fields }));
@@ -149,6 +221,20 @@ function connect() {
 el("go2-home").onclick = () => select(home);
 send.onclick = () => action("go2_goal", { x: selected[0], y: selected[1] });
 cancel.onclick = () => action("go2_cancel");
+el("go2-add-goal").onclick = () => {
+  draft.push({ kind: "goal", x: selected[0], y: selected[1] });
+  updateDraft();
+};
+el("go2-add-motion").onclick = () => {
+  draft.push({ kind: "action", name: el("go2-motion").value });
+  updateDraft();
+};
+el("go2-play").onclick = () => action("go2_action", { name: el("go2-motion").value });
+el("go2-run").onclick = () => action("go2_plan", { steps: draft });
+el("go2-clear").onclick = () => { draft.length = 0; updateDraft(); };
+el("go2-relocalize").onclick = () => action("go2_relocalize");
+el("go2-reset").onclick = () => action("go2_reset");
+el("go2-show-map").onchange = draw;
 pause.onclick = async () => {
   const enabled = posePaused;
   await action("go2_pose_feed", { enabled });
@@ -158,20 +244,37 @@ pause.onclick = async () => {
 connection.onclick = () => socket?.readyState === WebSocket.OPEN ? socket.close() : connect();
 el("go2-input").onsubmit = event => {
   event.preventDefault();
-  if (el("go2-text").value.trim().toLowerCase() === "go home") {
+  const text = el("go2-text").value.trim().toLowerCase();
+  if (text === "go home") {
     select(home);
     void action("go2_goal", { home: true });
+  } else if (text === "cancel" || text === "stop") {
+    void action("go2_cancel");
+  } else if (availableActions.some(item => item.name === text.replaceAll(" ", "_")) || (text === "hello" && availableActions.length)) {
+    void action("go2_action", { name: text });
   } else {
-    errorMessage = 'Enter “go home” or pick a point on the map.';
+    errorMessage = availableActions.length
+      ? 'Try “go home”, “wave”, “heart”, or “stop”.' : 'Enter “go home” or pick a point on the map.';
     render();
   }
 };
 
 let polling = false;
+let mapPolledAt = 0;
 setInterval(async () => {
   if (socket?.readyState !== WebSocket.OPEN || polling) return;
   polling = true;
-  try { await request("go2_state"); } catch (error) { errorMessage = error.message; }
+  try {
+    await request("go2_state");
+    if (state?.backend === "physics" && el("go2-show-map").checked && performance.now() - mapPolledAt > 900) {
+      mapPolledAt = performance.now();
+      const { map } = await request("go2_map", { revision: mapRevision });
+      if (map.reset) mapped.clear();
+      mapRevision = map.revision;
+      cellSize = map.size;
+      for (const cell of map.cells) mapped.set(`${cell[0]},${cell[1]}`, cell);
+    }
+  } catch (error) { errorMessage = error.message; }
   finally { polling = false; render(); }
 }, 100);
 connect();

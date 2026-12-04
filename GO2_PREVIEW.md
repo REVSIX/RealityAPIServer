@@ -1,5 +1,8 @@
 # Go2 simulation handoff
 
+For the articulated MuJoCo simulator, waypoint sequences and Pivot standalone mode, see
+[Robot Room Go2 simulation](simulation/go2/README.md). The steps below remain the kinematic reference.
+
 Use the Reality API preview checkout at `C:\Users\rauna\Documents\RealityAPI-Go2-Preview`. The dashboard, ROS bridge, kinematic simulator, and Windows-side Pivot adapter are in this checkout. The ROS bridge and planner run in Ubuntu 24.04 under WSL 2. The Pivot adapter runs with Pivot’s Windows Python.
 
 ## Review order

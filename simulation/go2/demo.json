@@ -1,0 +1,6 @@
+[
+  {"kind": "goal", "x": 2.0, "y": 14.0},
+  {"kind": "action", "name": "wave"},
+  {"kind": "goal", "x": 2.0, "y": 13.1},
+  {"kind": "action", "name": "heart"}
+]

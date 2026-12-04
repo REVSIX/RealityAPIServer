@@ -315,3 +315,23 @@ body {
 .go2-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
 .go2-actions input { min-width: 0; width: 100%; }
 .go2-controls details button { margin-top: 8px; }
+.go2-controls h2 { margin: 8px 0 10px; font-size: 1rem; }
+.go2-controls select { display: block; margin-top: 6px; padding: .55rem; width: 100%; color: #f5f7fa; background: #273543; border: 1px solid #4e6977; border-radius: .35rem; font: inherit; }
+.go2-controls button, #go2-text {
+  padding: .48rem .65rem;
+  color: #e7f2f4;
+  background: #20323c;
+  border: 1px solid #3e5764;
+  border-radius: .4rem;
+  font: inherit;
+  font-size: .82rem;
+}
+.go2-controls button:not(:disabled) { cursor: pointer; }
+.go2-controls button:disabled { opacity: .45; }
+.go2-controls button:hover:not(:disabled) { border-color: #7bd4c5; }
+#go2-send, #go2-run { background: #86dbcb; color: #0b2527; border-color: #86dbcb; font-weight: 700; }
+#go2-cancel:not(:disabled) { color: #ffd9c4; border-color: #b58070; }
+#go2-status { color: #bfeae3; line-height: 1.45; }
+.go2-controls ol { padding-left: 1.6rem; margin: 6px 0; }
+.go2-controls li { margin: .35rem 0; }
+.go2-controls li button { margin-left: .65rem; padding: .25rem .45rem; font-size: .8rem; }

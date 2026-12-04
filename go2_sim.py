@@ -3,6 +3,7 @@ import asyncio
 import json
 import math
 import os
+from collections import deque
 from pathlib import Path
 from time import monotonic
 
@@ -50,9 +51,10 @@ def boundary_points():
 
 
 class Bridge(Node):
-    def __init__(self, planner):
+    def __init__(self, planner, physics=False):
         super().__init__("reality_go2_bridge")
         self.planner = planner
+        self.physics = physics
         self.waypoints = self.create_publisher(PointStamped, "/way_point", 5)
         self.enabled = self.create_publisher(Bool, "/reality_go2/enabled", 5)
         self.create_subscription(Odometry, "/state_estimation", self.on_pose, 5)
@@ -63,6 +65,7 @@ class Bridge(Node):
         self.goal = None
         self.status = "waiting for pose"
         self.trail = []
+        self.arrival_at = None
 
     def on_pose(self, message):
         position = message.pose.pose.position
@@ -75,6 +78,12 @@ class Bridge(Node):
             self.trail.append([position.x, position.y])
             del self.trail[:-300]
         if self.goal and self.status == "moving" and self.distance() <= ARRIVAL:
+            if self.physics:
+                self.halt("settling")
+                self.arrival_at = monotonic()
+            else:
+                self.halt("arrived")
+        elif self.status == "settling" and monotonic() - self.arrival_at > 0.5 and speed < 0.09:
             self.halt("arrived")
         elif self.status == "waiting for pose":
             self.status = "ready"
@@ -104,11 +113,7 @@ class Bridge(Node):
             raise ValueError("Wait for a fresh simulated pose.")
         if not self.waypoints.get_subscription_count():
             raise ValueError("Waiting for the ROS 2 waypoint subscriber.")
-        if any(isinstance(value, bool) or not isinstance(value, (int, float))
-               or not math.isfinite(value) for value in (x, y)):
-            raise ValueError("Choose a finite map coordinate.")
-        if not clear(x, y):
-            raise ValueError("Choose clear floor inside the lab.")
+        validate_goal(x, y)
         self.goal = x, y
         self.status = "moving"
         message = PointStamped()
@@ -122,7 +127,7 @@ class Bridge(Node):
 
 
 class Simulator(Node):
-    def __init__(self, planner):
+    def __init__(self, planner, scan_period=0.2):
         super().__init__("reality_go2_simulator")
         self.planner = planner
         self.x, self.y = HOME
@@ -140,7 +145,7 @@ class Simulator(Node):
         self.create_subscription(Bool, "/reality_go2/enabled", self.on_enabled, 5)
         self.create_subscription(TwistStamped, "/cmd_vel", self.on_twist, 5)
         self.create_timer(TICK, self.step)
-        self.create_timer(0.2, self.publish_cloud)
+        self.create_timer(scan_period, self.publish_cloud)
         self.outline = list(boundary_points())
 
     def on_goal(self, message):
@@ -204,16 +209,153 @@ class Simulator(Node):
         self.terrain.publish(create_cloud(header, fields, [(*point, 0.45) for point in points]))
 
 
+def validate_goal(x, y):
+    if any(isinstance(value, bool) or not isinstance(value, (int, float))
+           or not math.isfinite(value) for value in (x, y)):
+        raise ValueError("Choose a finite map coordinate.")
+    if not clear(x, y):
+        raise ValueError("Choose clear floor inside the lab.")
+
+
+class PhysicsSimulator(Simulator):
+    """Publish estimated ROS state and apply planner twists to the virtual robot."""
+
+    def __init__(self, planner, preset, terrain, noise, dropout, latency, adaptive):
+        from sensor_msgs.msg import Imu, JointState
+        from simulation.go2.commands import ACTIONS, action_targets
+        from simulation.go2.drive import approach
+        from simulation.go2.localization import ScanEstimator
+        from simulation.go2.physics import Go2Physics, JOINT_NAMES, PRESET_SENSOR_RATE, STANCE
+
+        self.physics = Go2Physics(HOME, preset=preset, terrain=terrain, adaptive=adaptive)
+        self.estimator = ScanEstimator(HOME, noise=noise, dropout=dropout, latency=latency)
+        self.actions, self.action_targets, self.stance = ACTIONS, action_targets, STANCE
+        self.approach = approach
+        self.IMU, self.JointState, self.joint_names = Imu, JointState, JOINT_NAMES
+        self.action = None
+        self.action_start = None
+        self.last_action = None
+        self.last_physics = None
+        self.previous_z_speed = 0.
+        self.previous_xy = HOME
+        self.previous_yaw = 0.
+        super().__init__(planner, scan_period=1. / PRESET_SENSOR_RATE[preset])
+        self.ground_truth = self.create_publisher(Odometry, "/reality_go2/ground_truth", 5)
+        self.imu = self.create_publisher(Imu, "/reality_go2/imu", 5)
+        self.joints = self.create_publisher(JointState, "/reality_go2/joint_states", 5)
+
+    def on_goal(self, message):
+        super().on_goal(message)
+        self.command_time = 0.
+
+    def play(self, name):
+        self.action, self.action_start = name, self.physics.data.time
+        self.last_action = None
+        self.enabled = False
+
+    def stop_action(self):
+        self.action = None
+        self.action_start = None
+
+    def velocity(self):
+        if self.action or self.physics.fallen:
+            return 0., 0., 0.
+        if not self.planner and self.goal and self.enabled and self.pose_enabled:
+            return self.approach((self.x, self.y, self.yaw), self.goal)
+        return super().velocity()
+
+    def step(self):
+        command = self.velocity()
+        joints = None
+        if self.action:
+            elapsed = self.physics.data.time - self.action_start
+            if elapsed >= self.actions[self.action].duration:
+                self.last_action = self.action
+                self.stop_action()
+            else:
+                joints = lambda timestamp: self.action_targets(
+                    self.action, timestamp - self.action_start, self.stance,
+                )
+        self.physics.advance(TICK, command, joints)
+        state = self.last_physics = self.physics.snapshot()
+        x, y, z, w, qx, qy, qz = state["qpos"][:7]
+        linear, angular = state["linear_mps"], state["angular_radps"]
+        # Integrate a simulated relative odometry sensor. Instantaneous
+        # touchdown velocities undersample the displacement at the ROS rate.
+        dx, dy = x - self.previous_xy[0], y - self.previous_xy[1]
+        c, s = math.cos(self.previous_yaw), math.sin(self.previous_yaw)
+        odom = ((c * dx + s * dy) / TICK, (-s * dx + c * dy) / TICK)
+        yaw_rate = math.remainder(state["yaw"] - self.previous_yaw, 2 * math.pi) / TICK
+        self.previous_xy = (x, y)
+        self.previous_yaw = state["yaw"]
+        self.estimator.predict(odom, yaw_rate, TICK)
+        self.x, self.y, self.yaw = self.estimator.pose.tolist()
+        header = Header(stamp=self.get_clock().now().to_msg(), frame_id="map")
+        applied = TwistStamped(header=header)
+        applied.twist.linear.x, applied.twist.linear.y, applied.twist.angular.z = command
+        self.applied.publish(applied)
+
+        truth = Odometry(header=header, child_frame_id="ground_truth_vehicle")
+        p, q = truth.pose.pose.position, truth.pose.pose.orientation
+        p.x, p.y, p.z, q.w, q.x, q.y, q.z = x, y, z, w, qx, qy, qz
+        truth.twist.twist.linear.x, truth.twist.twist.linear.y, truth.twist.twist.linear.z = linear
+        truth.twist.twist.angular.x, truth.twist.twist.angular.y, truth.twist.twist.angular.z = angular
+        self.ground_truth.publish(truth)
+        if self.pose_enabled and self.estimator.last_fix and monotonic() - self.estimator.last_fix < 1.4:
+            estimate = Odometry(header=header, child_frame_id="vehicle")
+            estimate.pose.pose.position.x, estimate.pose.pose.position.y = self.x, self.y
+            estimate.pose.pose.position.z = z
+            estimate.pose.pose.orientation.z = math.sin(self.yaw / 2)
+            estimate.pose.pose.orientation.w = math.cos(self.yaw / 2)
+            estimate.twist.twist.linear.x, estimate.twist.twist.linear.y = self.estimator.velocity[:2].tolist()
+            estimate.twist.twist.angular.z = float(self.estimator.velocity[2])
+            self.odometry.publish(estimate)
+
+        header = Header(stamp=header.stamp, frame_id="vehicle")
+        imu = self.IMU(header=header)
+        imu.orientation.w, imu.orientation.x, imu.orientation.y, imu.orientation.z = w, qx, qy, qz
+        imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = angular
+        imu.linear_acceleration.z = (linear[2] - self.previous_z_speed) / TICK + 9.81
+        self.previous_z_speed = linear[2]
+        self.imu.publish(imu)
+        self.joints.publish(self.JointState(
+            header=header, name=list(self.joint_names), position=state["joints_rad"],
+            velocity=state["joint_velocity_radps"], effort=state["torque_nm"],
+        ))
+
+    def publish_cloud(self):
+        from sensor_msgs.msg import PointField
+        from sensor_msgs_py.point_cloud2 import create_cloud
+
+        physics = self.physics
+        truth = (*physics.data.qpos[:2], self.last_physics["yaw"])
+        stamp = self.get_clock().now().to_msg()
+        scan = self.estimator.observe(physics.scan(), truth, physics.data.time, stamp)
+        if scan is None or not self.pose_enabled:
+            return
+        points, captured_at = scan
+        header = Header(stamp=captured_at, frame_id="map")
+        self.scan.publish(create_cloud_xyz32(header, points))
+        fields = [PointField(name=name, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+                  for i, name in enumerate(("x", "y", "z", "intensity"))]
+        self.terrain.publish(create_cloud(header, fields, [(*point, 0.45) for point in points]))
+
+
 class Go2Simulation:
-    def __init__(self, planner):
+    def __init__(self, planner, *, physics=False, preset="demo", terrain="flat",
+                 noise=0., dropout=0., latency=0., adaptive=True):
         if (not os.environ.get("ROS_DOMAIN_ID") or os.environ["ROS_DOMAIN_ID"] == "0"
                 or os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"
                 or os.environ.get("ROS_STATIC_PEERS")):
             raise RuntimeError("Set a dedicated ROS_DOMAIN_ID and localhost-only ROS discovery without static peers.")
         rclpy.init()
         self.owner = None
-        self.bridge = Bridge(planner)
-        self.simulator = Simulator(planner)
+        self.bridge = Bridge(planner, physics)
+        self.simulator = (PhysicsSimulator(planner, preset, terrain, noise, dropout, latency, adaptive)
+                          if physics else Simulator(planner))
+        self.physics = physics
+        self.queue = deque()
+        self.current = None
         self.executor = SingleThreadedExecutor()
         self.executor.add_node(self.bridge)
         self.executor.add_node(self.simulator)
@@ -222,6 +364,7 @@ class Go2Simulation:
         while rclpy.ok():
             self.executor.spin_once(timeout_sec=0)
             self.bridge.snapshot()
+            self.update_plan()
             await asyncio.sleep(0.005)
 
     def close(self):
@@ -234,14 +377,136 @@ class Go2Simulation:
         action = request["action"]
         if action == "go2_goal":
             x, y = HOME if request.get("home") is True else (request.get("x"), request.get("y"))
-            self.bridge.send(x, y)
+            self.start_plan([{"kind": "goal", "x": x, "y": y}])
+        elif action == "go2_action":
+            motion = request.get("name", request.get("sport_id"))
+            if self.physics and motion in (1003, "stop", "stop_move", "StopMove"):
+                self.halt("cancelled")
+            else:
+                self.start_plan([{"kind": "action", "name": motion}])
+        elif action == "go2_plan":
+            self.start_plan(request.get("steps"))
         elif action == "go2_cancel":
-            self.bridge.halt("cancelled")
+            self.halt("cancelled")
         elif action == "go2_pose_feed":
             enabled = request.get("enabled")
             if not isinstance(enabled, bool):
                 raise ValueError("Pose feed state must be true or false.")
             self.simulator.pose_enabled = enabled
+        elif action == "go2_relocalize" and self.physics:
+            if self.current or self.simulator.physics.fallen:
+                raise ValueError("Stop the robot before testing relocalization.")
+            estimator = self.simulator.estimator
+            if not estimator.recover:
+                estimator.pose += (0.8, -0.55, 0.26)
+                estimator.last_fix = None
+                estimator.recover = True
+                self.bridge.pose_time = None
+                self.bridge.status = "waiting for pose"
+        elif action == "go2_reset" and self.physics:
+            self.halt("resetting")
+            self.simulator.physics.reset(HOME)
+            self.simulator.previous_xy = HOME
+            self.simulator.previous_yaw = 0.
+            estimator = self.simulator.estimator
+            estimator.pose[:] = (*HOME, 0.)
+            estimator.velocity[:] = 0.
+            estimator.last_fix = None
+            estimator.recover = False
+            estimator.pending.clear()
+            estimator.mapping.clear()
+            estimator.next_map = 0.
+            self.bridge.pose_time = None
+            self.bridge.status = "waiting for pose"
+            self.bridge.trail.clear()
+        elif action == "go2_map" and self.physics:
+            revision = request.get("revision", "0")
+            if not isinstance(revision, str) or len(revision) > 20 or not revision.isascii() or not revision.isdigit():
+                raise ValueError("Expected a nonnegative map revision.")
+            grid = self.simulator.estimator.mapping.snapshot(int(revision))
+            return {"ok": True, "map": {"revision": str(grid.revision), "reset": grid.reset,
+                    "size": grid.cell_size, "cells": [[cell.x, cell.z, cell.p] for cell in grid.cells]}}
         elif action != "go2_state":
             raise ValueError("Unknown simulation action.")
-        return {"ok": True, "state": self.bridge.snapshot()}
+        return {"ok": True, "state": self.snapshot()}
+
+    def snapshot(self):
+        result = self.bridge.snapshot()
+        result.update(backend="physics" if self.physics else "kinematic", active=self.current,
+                      queue=list(self.queue))
+        if self.physics:
+            sim = self.simulator
+            estimate = sim.estimator.pose
+            truth = sim.last_physics
+            result.update(physics=truth, localization_score=sim.estimator.last_score,
+                          recovering=sim.estimator.recover,
+                          position_error_m=math.dist(truth["qpos"][:2], estimate[:2]) if truth else None,
+                          heading_error_rad=math.remainder(truth["yaw"] - estimate[2], 2 * math.pi) if truth else None,
+                          actions=[{"name": name, "label": item.label, "sport_id": item.sport_id}
+                                   for name, item in sim.actions.items()])
+        return result
+
+    def halt(self, status):
+        self.queue.clear()
+        self.current = None
+        if self.physics:
+            self.simulator.stop_action()
+        self.bridge.halt(status)
+
+    def start_plan(self, steps):
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 20:
+            raise ValueError("Submit a plan with 1 to 20 steps.")
+        if self.bridge.snapshot()["stale"]:
+            raise ValueError("Wait for a fresh simulated pose.")
+        if self.physics and self.simulator.physics.fallen:
+            raise ValueError("The virtual robot fell. Reset it before sending another command.")
+        normalized = []
+        for step in steps:
+            if not isinstance(step, dict):
+                raise ValueError("Each plan step must be a goal or an action.")
+            if step.get("kind") == "goal":
+                x, y = step.get("x"), step.get("y")
+                validate_goal(x, y)
+                normalized.append({"kind": "goal", "x": x, "y": y})
+            elif step.get("kind") == "action" and self.physics:
+                from simulation.go2.commands import resolve_action
+
+                normalized.append({"kind": "action", "name": resolve_action(step.get("name"))})
+            else:
+                raise ValueError("Actions require the physics simulator.")
+        if any(step["kind"] == "goal" for step in normalized) and not self.bridge.waypoints.get_subscription_count():
+            raise ValueError("Waiting for the ROS 2 waypoint subscriber.")
+        self.halt("starting")
+        self.queue.extend(normalized)
+        self.start_next()
+
+    def start_next(self):
+        self.current = self.queue.popleft() if self.queue else None
+        if not self.current:
+            return
+        if self.current["kind"] == "goal":
+            self.bridge.send(self.current["x"], self.current["y"])
+        else:
+            self.simulator.play(self.current["name"])
+            self.bridge.status = "performing action"
+
+    def update_plan(self):
+        if self.physics and self.simulator.physics.fallen and self.bridge.status != "fallen":
+            self.halt("fallen")
+            return
+        if not self.current:
+            return
+        if self.bridge.snapshot()["stale"]:
+            self.halt("stale pose")
+            return
+        if self.current["kind"] == "goal":
+            finished = self.bridge.status == "arrived"
+        else:
+            finished = self.simulator.last_action == self.current["name"]
+            if finished:
+                self.bridge.status = f'{self.current["name"]} completed'
+        if finished:
+            try:
+                self.start_next()
+            except ValueError:
+                self.halt("next step unavailable")

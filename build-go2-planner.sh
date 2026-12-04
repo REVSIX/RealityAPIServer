@@ -20,4 +20,5 @@ deps="$work/deps/opt/ros/jazzy"
 export CMAKE_PREFIX_PATH="$deps:${CMAKE_PREFIX_PATH:-}"
 export LD_LIBRARY_PATH="$deps/lib:${LD_LIBRARY_PATH:-}"
 export PYTHONPATH="$deps/lib/python3.12/site-packages:${PYTHONPATH:-}"
-MAKEFLAGS=-j2 colcon build --executor sequential --packages-up-to local_planner --cmake-args -DBUILD_TESTING=OFF
+MAKEFLAGS=-j2 colcon build --base-paths src --executor sequential --packages-up-to local_planner \
+    --cmake-args -DBUILD_TESTING=OFF
