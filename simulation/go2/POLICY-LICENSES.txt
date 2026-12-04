@@ -1,0 +1,31 @@
+The ONNX observation adapters are based on the FERBIN12 Go2 walking runtime
+and the Syswonder robot-unitree-go2-mujoco stunt runtime.
+
+MIT License
+
+Copyright (c) 2026 Ferbin Richard
+Copyright (c) 2017 Konstantin Gredeskoul
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Checkpoints are fetched separately from pinned source repositories. Their
+original licenses apply.
+Walking: https://github.com/FERBIN12/go2-quadruped-locomotion-mujoco/blob/211d5bff1f5ca371b1876a30d2357873fce7a65b/LICENSE
+Backflip: https://github.com/Robot-Nav/GO2_backflip/blob/732ddac12eafc7191e66ca3364c5ace35a675349/LICENSE
+Handstand: https://github.com/Sang-SC/go2_quad2hand/blob/bd410e4d91d3fabc1bedf1348fabe64542446e96/LICENSE.txt

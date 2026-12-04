@@ -2,7 +2,8 @@
 set -eo pipefail
 export PATH=/usr/local/bin:/usr/bin:/bin
 source /opt/ros/jazzy/setup.bash
-repo="${1:?Pass the WSL path to the autonomy_stack_go2 checkout}"
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+repo="$(realpath -- "${1:?Pass the WSL path to the autonomy_stack_go2 checkout}")"
 work="${PIVOT_GO2_PLANNER_WS:-$HOME/pivot-go2-linux}"
 mkdir -p "$work/deps"
 cd "$work/deps"
@@ -12,6 +13,7 @@ for package in ros-jazzy-pcl-ros ros-jazzy-rosidl-generator-dds-idl; do
 done
 cd "$work"
 git -C "$repo" archive HEAD     src/base_autonomy/local_planner     src/utilities/unitree_pkgs/unitree_api     src/utilities/unitree_pkgs/unitree_go     src/utilities/unitree_pkgs/go2_sport_api | tar -xf -
+git apply "$root/simulation/go2/path-follower-speed.patch"
 # Jazzy removed the deprecated .h compatibility header.
 sed -i 's@tf2_geometry_msgs/tf2_geometry_msgs.h"@tf2_geometry_msgs/tf2_geometry_msgs.hpp"@' \
     src/base_autonomy/local_planner/src/localPlanner.cpp \

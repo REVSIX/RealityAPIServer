@@ -28,8 +28,10 @@ ACTIONS = {
     "scrape": Action("Scrape", 2.0, 1029),
     "jump": Action("Forward jump", 2.5, 1031),
     "heart": Action("Heart", 2.4, 1036),
+    "backflip": Action("Backflip (learned)", 16.),
+    "handstand_walk": Action("Handstand walk (learned)", 33.),
 }
-ACTION_IDS = {action.sport_id: name for name, action in ACTIONS.items()}
+ACTION_IDS = {action.sport_id: name for name, action in ACTIONS.items() if action.sport_id is not None}
 ALIASES = {"hello": "wave", "dance1": "dance_1", "dance2": "dance_2", "stand_up": "stand",
            "stand_down": "crouch", "balance_stand": "balance", "rise_sit": "rise",
            "front_jump": "jump"}
@@ -64,25 +66,16 @@ def action_targets(name, elapsed, nominal):
             result[:, 1:] = (0.65, -1.06)
         elif 0.94 <= elapsed < 1.12:
             result[:, 1:] = (0.95, -1.80)
-    elif name in ("crouch", "sit", "stretch", "pose"):
+    elif name in ("crouch", "sit", "stretch"):
         depth = {"crouch": [0.34] * 4, "sit": [0.04, 0.04, 0.47, 0.47],
-                 "stretch": [0.28, 0.28, 0.01, 0.01],
-                 "pose": [0.16, 0.12, 0.16, 0.12]}[name]
+                 "stretch": [0.28, 0.28, 0.01, 0.01]}[name]
         depth = np.asarray(depth) * envelope
         result[:, 1] += depth
         result[:, 2] -= depth * 1.9
-    elif name in ("wave", "scrape", "heart"):
-        # Crouch slightly on the supports while the paw lifts. Heart uses a
-        # slow curl, whereas Hello swings the paw through two short arcs.
-        result[:, 0] += (0.08 if name != "heart" else -0.08) * envelope
-        paw = 0 if name != "heart" else 1
-        result[paw, 1] += envelope * (0.12 + 0.12 * rhythm)
-        result[paw, 2] -= envelope * (0.55 if name == "wave" else 0.38)
-        if name == "heart":
-            result[paw, 0] -= envelope * (0.12 + 0.05 * rhythm)
-            result[0, 0] += 0.04 * envelope
-        elif name == "wave":
-            result[paw, 0] += 0.19 * envelope * rhythm
+    elif name == "scrape":
+        result[:, 0] += 0.08 * envelope
+        result[0, 1] += envelope * (0.12 + 0.12 * rhythm)
+        result[0, 2] -= 0.38 * envelope
     elif name in ("content", "dance_1", "dance_2"):
         result[:, 0] += 0.11 * envelope * rhythm
         depth = 0.09 * envelope * (1. + rhythm)

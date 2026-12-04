@@ -20,6 +20,7 @@ async def check(port, capture, detour):
         channel = writer.register_channel("go2/state", "json", 0)
         contact_patterns = set()
         observed = []
+        gesture_samples = {"wave": [], "heart": [], "pose": []}
         max_knee_motion = 0.
         latest = None
 
@@ -46,6 +47,8 @@ async def check(port, capture, detour):
                     active = latest["active"]
                     if active and active not in observed:
                         observed.append(active)
+                    if state and active and active.get("name") in gesture_samples:
+                        gesture_samples[active["name"]].append(state)
                     if predicate(latest):
                         return latest
                     await asyncio.sleep(0.075)
@@ -57,9 +60,24 @@ async def check(port, capture, detour):
             await asyncio.sleep(0.6)
             await request("plan", steps=[{"kind": "goal", "x": 2.15, "y": 14.},
                                          {"kind": "action", "name": "wave"},
-                                         {"kind": "action", "name": 1036}])
-            complete = await wait(lambda s: s["status"] == "heart completed")
+                                         {"kind": "action", "name": 1036},
+                                         {"kind": "action", "name": "pose"}])
+            complete = await wait(lambda s: s["status"] == "pose completed")
             assert any(step.get("name") == "wave" for step in observed), observed
+            assert complete["physics"]["touchdowns"] > 0
+            for gesture, samples in gesture_samples.items():
+                assert samples, gesture
+                roll = max(abs(math.degrees(sample["roll_rad"])) for sample in samples)
+                assert roll < 10., (gesture, roll)
+                paw = {"wave": 0, "heart": 1}.get(gesture)
+                if paw is None:
+                    assert all(all(sample["contacts"]) for sample in samples)
+                else:
+                    support = [foot for foot in range(4) if foot != paw]
+                    supported_lift = [sample for sample in samples if not sample["contacts"][paw]
+                                      and all(sample["contacts"][foot] for foot in support)]
+                    assert supported_lift, gesture
+                print(f"{gesture.capitalize()} peak roll {roll:.1f} degrees")
             assert len(contact_patterns) > 3 and max_knee_motion > 0.25
             assert math.dist(complete["physics"]["qpos"][:2], (2.15, 14.)) < 0.45, complete["pose"]
             await request("action", sport_id=1031)

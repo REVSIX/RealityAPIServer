@@ -1,0 +1,22 @@
+diff --git a/src/base_autonomy/local_planner/src/pathFollower.cpp b/src/base_autonomy/local_planner/src/pathFollower.cpp
+--- a/src/base_autonomy/local_planner/src/pathFollower.cpp
++++ b/src/base_autonomy/local_planner/src/pathFollower.cpp
+@@ -383,12 +383,11 @@
+       if (odomTime < slowInitTime + slowTime1 && slowInitTime > 0) joySpeed3 *= slowRate1;
+       else if (odomTime < slowInitTime + slowTime1 + slowTime2 && slowInitTime > 0) joySpeed3 *= slowRate2;
+
+-      if ((fabs(dirDiff) < dirDiffThre || (dis < goalCloseDis && fabs(dirDiff) < omniDirDiffThre))  && dis > stopDisThre) {
+-        if (vehicleSpeed < joySpeed3) vehicleSpeed += maxAccel / 100.0;
+-        else if (vehicleSpeed > joySpeed3) vehicleSpeed -= maxAccel / 100.0;
+-      } else {
+-        if (vehicleSpeed > 0) vehicleSpeed -= maxAccel / 100.0;
+-        else if (vehicleSpeed < 0) vehicleSpeed += maxAccel / 100.0;
+-      }
++      const bool canDrive = (fabs(dirDiff) < dirDiffThre ||
++          (dis < goalCloseDis && fabs(dirDiff) < omniDirDiffThre)) && dis > stopDisThre;
++      const double targetSpeed = canDrive ? joySpeed3 : 0.0;
++      const double speedStep = maxAccel / 100.0;
++      // Limit acceleration and land on the target when it is within one step.
++      vehicleSpeed += fmin(speedStep, fmax(-speedStep, targetSpeed - vehicleSpeed));
+
+       if (fabs(vehicleSpeed) > noRotSpeed) vehicleYawRate = 0;

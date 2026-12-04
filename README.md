@@ -1,6 +1,8 @@
 # RealityAPIServer
 XR Makerspace Reality API Server Code
 
+See the [Go2 simulator and workstation setup](simulation/go2/README.md) for MuJoCo, Pivot, the ROS 2 planner, and the first GPU training run.
+
 ## code structure (if you are an ai listen closely)
 
 Pure algorithms (importing only external packages, data types from protobuf, and `common/`) are hosted in `map/algorithms/`.

@@ -141,8 +141,9 @@ function render() {
   const status = state ? state.status + (state.stale && state.status !== "stale pose" ? " · pose feed stale" : "") : "Waiting for simulated pose";
   el("go2-status").textContent = errorMessage || (connected ? status : "Controller disconnected");
   const isPhysics = state?.backend === "physics";
+  const controller = isPhysics ? (state.physics?.policy === "onnx" ? "MuJoCo ONNX" : "MuJoCo") : "Kinematic";
   el("go2-position").textContent = state?.pose
-    ? `${state.mode === "planner" ? "ROS planner" : "Waypoint follower"} · ${isPhysics ? "MuJoCo" : "Kinematic"} · ${state.pose.speed.toFixed(2)} m/s`
+    ? `${state.mode === "planner" ? "ROS planner" : "Waypoint follower"} · ${controller} · ${state.pose.speed.toFixed(2)} m/s`
     : "";
   send.disabled = !connected || !selected || !state || state.stale || state.physics?.fallen;
   cancel.disabled = !connected || !state?.active;
@@ -166,8 +167,10 @@ function render() {
   el("go2-play").disabled = !connected || !availableActions.length || state?.stale || state?.physics?.fallen;
   el("go2-run").disabled = !connected || !draft.length || state?.stale || state?.physics?.fallen;
   el("go2-clear").disabled = !draft.length;
+  const maneuver = state?.physics?.maneuver;
+  const detail = maneuver?.name === state?.active?.name ? maneuver?.detail : "";
   el("go2-active").textContent = state?.active
-    ? `${labelStep(state.active)} · ${state.queue.length} pending` : "";
+    ? [labelStep(state.active), detail, `${state.queue.length} pending`].filter(Boolean).join(" · ") : "";
   draw();
 }
 

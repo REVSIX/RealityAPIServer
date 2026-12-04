@@ -221,27 +221,28 @@ def validate_goal(x, y):
 class PhysicsSimulator(Simulator):
     """Publish estimated ROS state and apply planner twists to the virtual robot."""
 
-    def __init__(self, planner, preset, terrain, noise, dropout, latency, adaptive, tracker):
+    def __init__(self, planner, preset, terrain, noise, dropout, latency, adaptive, tracker, policy):
         from sensor_msgs.msg import Imu, JointState
-        from simulation.go2.commands import ACTIONS, action_targets
         from simulation.go2.drive import approach
         from simulation.go2.localization import ScanEstimator
-        from simulation.go2.physics import Go2Physics, JOINT_NAMES, PRESET_SENSOR_RATE, STANCE
+        from simulation.go2.physics import Go2Physics, JOINT_NAMES, PRESET_SENSOR_RATE
 
-        self.physics = Go2Physics(HOME, preset=preset, terrain=terrain, adaptive=adaptive)
+        self.physics = Go2Physics(HOME, preset=preset, terrain=terrain, adaptive=adaptive, policy=policy)
         self.estimator = ScanEstimator(HOME, noise=noise, dropout=dropout, latency=latency, tracker=tracker)
         self.lidar_enabled = True
-        self.actions, self.action_targets, self.stance = ACTIONS, action_targets, STANCE
+        self.actions = self.physics.available_actions()
         self.approach = approach
         self.IMU, self.JointState, self.joint_names = Imu, JointState, JOINT_NAMES
         self.action = None
         self.action_start = None
+        self.action_motion = None
         self.last_action = None
+        self.failed_action = None
         self.last_physics = None
         self.previous_z_speed = 0.
         self.previous_xy = HOME
         self.previous_yaw = 0.
-        super().__init__(planner, scan_period=1. / PRESET_SENSOR_RATE[preset])
+        super().__init__(planner, scan_period=1. / PRESET_SENSOR_RATE[self.physics.preset])
         self.ground_truth = self.create_publisher(Odometry, "/reality_go2/ground_truth", 5)
         self.imu = self.create_publisher(Imu, "/reality_go2/imu", 5)
         self.joints = self.create_publisher(JointState, "/reality_go2/joint_states", 5)
@@ -252,12 +253,15 @@ class PhysicsSimulator(Simulator):
 
     def play(self, name):
         self.action, self.action_start = name, self.physics.data.time
+        self.action_motion = self.physics.motion(name)
         self.last_action = None
+        self.failed_action = None
         self.enabled = False
 
     def stop_action(self):
         self.action = None
         self.action_start = None
+        self.action_motion = None
 
     def velocity(self):
         if self.action or self.physics.fallen:
@@ -271,13 +275,14 @@ class PhysicsSimulator(Simulator):
         joints = None
         if self.action:
             elapsed = self.physics.data.time - self.action_start
-            if elapsed >= self.actions[self.action].duration:
-                self.last_action = self.action
+            if self.physics.motion_finished(self.action, self.action_motion, elapsed):
+                if getattr(self.action_motion, "performed", True):
+                    self.last_action = self.action
+                else:
+                    self.failed_action = getattr(self.action_motion, "detail", "unstable support")
                 self.stop_action()
             else:
-                joints = lambda timestamp: self.action_targets(
-                    self.action, timestamp - self.action_start, self.stance,
-                )
+                joints = self.action_motion
         self.physics.advance(TICK, command, joints)
         state = self.last_physics = self.physics.snapshot()
         x, y, z, w, qx, qy, qz = state["qpos"][:7]
@@ -346,7 +351,7 @@ class PhysicsSimulator(Simulator):
 
 class Go2Simulation:
     def __init__(self, planner, *, physics=False, preset="demo", terrain="flat",
-                 noise=0., dropout=0., latency=0., adaptive=True, tracker="scan"):
+                 noise=0., dropout=0., latency=0., adaptive=True, tracker="scan", policy="trot"):
         if (not os.environ.get("ROS_DOMAIN_ID") or os.environ["ROS_DOMAIN_ID"] == "0"
                 or os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"
                 or os.environ.get("ROS_STATIC_PEERS")):
@@ -355,7 +360,7 @@ class Go2Simulation:
         rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
         self.owner = None
         self.bridge = Bridge(planner, physics)
-        self.simulator = (PhysicsSimulator(planner, preset, terrain, noise, dropout, latency, adaptive, tracker)
+        self.simulator = (PhysicsSimulator(planner, preset, terrain, noise, dropout, latency, adaptive, tracker, policy)
                           if physics else Simulator(planner))
         self.physics = physics
         self.queue = deque()
@@ -475,7 +480,10 @@ class Go2Simulation:
             elif step.get("kind") == "action" and self.physics:
                 from simulation.go2.commands import resolve_action
 
-                normalized.append({"kind": "action", "name": resolve_action(step.get("name"))})
+                name = resolve_action(step.get("name"))
+                if name not in self.simulator.actions:
+                    raise ValueError("Enable the ONNX simulator to run this motion.")
+                normalized.append({"kind": "action", "name": name})
             else:
                 raise ValueError("Actions require the physics simulator.")
         if any(step["kind"] == "goal" for step in normalized) and not self.bridge.waypoints.get_subscription_count():
@@ -506,6 +514,9 @@ class Go2Simulation:
         if self.current["kind"] == "goal":
             finished = self.bridge.status == "arrived"
         else:
+            if self.simulator.failed_action:
+                self.halt(f"action failed: {self.simulator.failed_action}")
+                return
             finished = self.simulator.last_action == self.current["name"]
             if finished:
                 self.bridge.status = f'{self.current["name"]} completed'

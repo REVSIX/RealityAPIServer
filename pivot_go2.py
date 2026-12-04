@@ -10,9 +10,9 @@ from urllib.request import ProxyHandler, build_opener
 import mujoco
 import mujoco.viewer
 
-from simulation.go2.commands import ACTIONS, action_targets, resolve_action
+from simulation.go2.commands import resolve_action
 from simulation.go2.drive import approach
-from simulation.go2.physics import Go2Physics, JOINT_NAMES, SCENE, STANCE, model_for_room
+from simulation.go2.physics import Go2Physics, JOINT_NAMES, SCENE, model_for_room
 
 ROOT = Path(__file__).resolve().parent
 
@@ -22,16 +22,22 @@ def report(telemetry, state, timestamp):
         return
     pose = state.get("pose") or {}
     physics = state.get("physics") or {}
+    maneuver = physics.get("maneuver") or {}
     channels = [
         ("commanded speed", state.get("commanded_mps"), "m/s"),
+        ("gait command speed", physics.get("gait_command_mps"), "m/s"),
         ("actual speed", pose.get("speed"), "m/s"),
+        ("actual speed (stride average)", physics.get("stride_speed_mps"), "m/s"),
         ("distance to goal", state.get("distance_m"), "m"),
         ("pose age", state.get("pose_age_s"), "s"),
         ("connected", int(bool(state)), ""),
         ("foot contacts", sum(physics["contacts"]) if physics else None, ""),
+        ("swing touchdowns", physics.get("touchdowns"), ""),
         ("stance slip", physics.get("slip_mps"), "m/s"),
         ("roll", physics.get("roll_rad"), "rad"),
         ("pitch", physics.get("pitch_rad"), "rad"),
+        ("backflip rotation", maneuver.get("rotation_rad") if maneuver.get("name") == "backflip" else None, "rad"),
+        ("handstand travel", maneuver.get("handstand_travel_m") if maneuver.get("name") == "handstand_walk" else None, "m"),
         ("localization error", state.get("position_error_m"), "m"),
     ]
     if physics:
@@ -46,7 +52,7 @@ def report(telemetry, state, timestamp):
 
 
 def run_local(args, telemetry):
-    physics = Go2Physics((1., 14.), scene=args.model, preset=args.preset, terrain=args.terrain)
+    physics = Go2Physics((1., 14.), scene=args.model, preset=args.preset, terrain=args.terrain, policy=args.policy)
     steps = json.loads(args.plan.read_text(encoding="utf-8"))
     if not isinstance(steps, list) or not steps:
         raise ValueError("Expected a JSON list of waypoint and action steps.")
@@ -55,10 +61,10 @@ def run_local(args, telemetry):
             if not viewer.is_running() or physics.fallen:
                 break
             elapsed = 0.
-            step_started = physics.data.time
             stand_until = None
             distance = None
             name = resolve_action(step["name"]) if step["kind"] == "action" else None
+            motion = physics.motion(name) if name else None
             goal = (float(step["x"]), float(step["y"])) if step["kind"] == "goal" else None
             if name is None and (goal is None or not all(math.isfinite(axis) for axis in goal)):
                 raise ValueError("Each step must name an action or give finite waypoint coordinates.")
@@ -72,9 +78,12 @@ def run_local(args, telemetry):
                 state = physics.snapshot()
                 command, targets = (0., 0., 0.), None
                 if name:
-                    if elapsed >= ACTIONS[name].duration:
+                    if physics.motion_finished(name, motion, elapsed):
+                        if not getattr(motion, "performed", True):
+                            print(f"Go2 {name} failed: {getattr(motion, 'detail', 'unstable support')}.", flush=True)
+                            return
                         break
-                    targets = lambda timestamp: action_targets(name, timestamp - step_started, STANCE)
+                    targets = motion
                 else:
                     distance = math.dist(state["qpos"][:2], goal)
                     if stand_until is not None:
@@ -89,6 +98,7 @@ def run_local(args, telemetry):
                         command = approach((*state["qpos"][:2], state["yaw"]), goal)
                 with viewer.lock():
                     physics.advance(0.04, command, targets)
+                state = physics.snapshot()
                 elapsed += 0.04
                 report(telemetry, {"physics": state, "commanded_mps": math.hypot(*command[:2]),
                                    "pose": {"speed": math.hypot(*state["linear_mps"][:2])},
@@ -134,7 +144,7 @@ def run_replay(args, telemetry):
             raise ValueError("The replay does not contain a go2/state channel.")
         initial = json.loads(first[2].data)
         model = model_for_room(args.model, terrain=initial["physics"]["terrain"],
-                               preset=initial["physics"]["preset"])
+                               preset=initial["physics"]["preset"], policy=initial["physics"].get("policy", "trot"))
         data = mujoco.MjData(model)
         indices = joint_indices(model)
         set_frame(model, data, initial, 0., *indices)
@@ -172,6 +182,7 @@ def main():
     mode.add_argument("--replay", type=Path, help="Play a Go2 MCAP capture without starting Reality API.")
     cli.add_argument("--plan", type=Path, default=ROOT / "simulation" / "go2" / "demo.json")
     cli.add_argument("--preset", choices=("demo", "high-fidelity"), default="demo")
+    cli.add_argument("--policy", choices=("trot", "onnx"), default="trot", help="Select standalone locomotion.")
     cli.add_argument("--terrain", choices=("flat", "ramp"), default="flat")
     args = cli.parse_args()
     try:
@@ -193,9 +204,11 @@ def main():
                 initial = json.load(response)
         except (OSError, ValueError):
             pass
-    physical = bool(initial.get("physics")) or args.standalone
-    terrain = (initial.get("physics") or {}).get("terrain", args.terrain)
-    model = model_for_room(args.model, physical=physical, terrain=terrain)
+    physics = initial.get("physics") or {}
+    policy = physics.get("policy", args.policy if args.standalone or args.check else "trot")
+    preset = "high-fidelity" if policy == "onnx" else physics.get("preset", args.preset)
+    model = model_for_room(args.model, physical=bool(physics) or args.standalone,
+                           terrain=physics.get("terrain", args.terrain), preset=preset, policy=policy)
     print(f"Go2 scene loaded with MuJoCo {mujoco.__version__}, {model.nbody} bodies and {model.ngeom} geoms.", flush=True)
     if args.check:
         return

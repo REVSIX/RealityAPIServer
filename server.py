@@ -281,6 +281,7 @@ if __name__ == "__main__":
     cli.add_argument("--go2-sim", choices=("direct", "planner"))
     cli.add_argument("--go2-backend", choices=("kinematic", "physics"), default="kinematic")
     cli.add_argument("--go2-preset", choices=("demo", "high-fidelity"), default="demo")
+    cli.add_argument("--go2-policy", choices=("trot", "onnx"), default="trot")
     cli.add_argument("--go2-terrain", choices=("flat", "ramp"), default="flat")
     cli.add_argument("--go2-lidar-noise", type=float, default=0., help="Lidar standard deviation in meters")
     cli.add_argument("--go2-lidar-dropout", type=float, default=0., help="Fraction of simulated scans lost")
@@ -288,6 +289,8 @@ if __name__ == "__main__":
     cli.add_argument("--go2-localizer", choices=("scan", "amcl"), default="scan")
     cli.add_argument("--go2-fixed-clearance", action="store_true")
     options = cli.parse_args()
+    if options.go2_policy != "trot" and (not options.go2_sim or options.go2_backend != "physics"):
+        cli.error("ONNX requires --go2-sim and --go2-backend physics.")
     if not (0 <= options.go2_lidar_noise <= 0.3 and 0 <= options.go2_lidar_dropout <= 1
             and 0 <= options.go2_lidar_latency <= 1):
         cli.error("Expected lidar noise in [0, 0.3], dropout in [0, 1], and latency in [0, 1].")
@@ -295,7 +298,7 @@ if __name__ == "__main__":
         "physics": options.go2_backend == "physics", "preset": options.go2_preset,
         "terrain": options.go2_terrain, "noise": options.go2_lidar_noise,
         "dropout": options.go2_lidar_dropout, "latency": options.go2_lidar_latency,
-        "adaptive": not options.go2_fixed_clearance, "tracker": options.go2_localizer,
+        "adaptive": not options.go2_fixed_clearance, "tracker": options.go2_localizer, "policy": options.go2_policy,
     }
     asyncio.run(main(options.host or ("127.0.0.1" if options.go2_sim else HOST), options.port,
                      options.go2_sim, simulation_options))
