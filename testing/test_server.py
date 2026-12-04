@@ -36,6 +36,8 @@ class ServerTest(unittest.TestCase):
         room = server.server_map.room
         # A grid with no file, so nothing here can write to assets/.
         self.occupancy = OccupancyGrid(room)
+        server.server_map.occupancy[DeviceType.TURTLE] = self.occupancy
+        server.server_map.occupancy[DeviceType.DOG] = OccupancyGrid(room)
         server.server_map.wall_grids[DeviceType.TURTLE] = WallGrid(room, self.occupancy)
 
     def tearDown(self):
@@ -86,7 +88,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(list(unchanged.occupancy_grid.cells), [])
 
         dog = self.dispatch(ServerRequest(fetch_occupancy_grid=OccupancyGridReq(device_type=DeviceType.DOG)))
-        self.assertTrue(dog.HasField("err_not_supported"))
+        self.assertTrue(dog.HasField("occupancy_grid"))
+        self.assertEqual(list(dog.occupancy_grid.cells), [])
 
     def test_unknown_devices(self):
         self.assertTrue(self.dispatch(ServerRequest(post_heartbeat="nobody")).HasField("err_id_not_found"))

@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "clients" / "robot-dog"))
 
 
 import dog_protocol
-from dog_protocol import DOG_START, cloud_request, pose_request, server_points, server_transform
+from dog_protocol import cloud_request, pose_request, server_points, server_transform
 from map.map import Map
 from realityapi_pb2 import DeviceType, ServerRequest, Transform3, Vector3
 
@@ -40,13 +40,10 @@ def ring_around(pose: Transform3, radius=3.0, count=360) -> np.ndarray:
 
 
 class DogProtocolTest(unittest.TestCase):
-    def test_start_pose_places_the_odometry_origin(self):
+    def test_start_pose_leaves_the_odometry_origin_unplaced(self):
         start = server_transform(Transform3())
-        self.assertAlmostEqual(start.position.x, DOG_START.position.x, places=5)
-        self.assertAlmostEqual(start.position.z, DOG_START.position.y, places=5)
-        # ROS yaw 0 (north) is heading pi in server axes, then turned by the start rotation.
-        expected = math.pi + DOG_START.rotation
-        self.assertAlmostEqual(math.remainder(start.rotation.y - expected, math.tau), 0.0, places=5)
+        self.assertEqual(start.position, Vector3())
+        self.assertAlmostEqual(math.remainder(start.rotation.y - math.pi, math.tau), 0.0, places=5)
 
     def test_points_and_poses_convert_alike(self):
         placed = server_transform(POSE).position
