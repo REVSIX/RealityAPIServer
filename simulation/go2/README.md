@@ -77,7 +77,9 @@ The walking checkpoint comes from [FERBIN12](https://github.com/FERBIN12/go2-qua
 
 ## First run on the 5090
 
-Start with [Unitree RL MJLab](https://github.com/unitreerobotics/unitree_rl_mjlab/tree/f954f6e28d214153a340e43e475853cbcc16df88) in a separate Python environment on native Linux. Use a CUDA-enabled PyTorch build that supports the RTX 5090. Follow the installation instructions at that revision, then run a short GPU smoke test from the Unitree checkout.
+On a Windows 5090 workstation, use Ubuntu 24.04 under WSL 2 for the ROS 2 simulator and the first headless training test. Install it from an administrator PowerShell with `wsl --install -d Ubuntu-24.04` if needed. Use the [Windows NVIDIA driver for CUDA in WSL](https://docs.nvidia.com/cuda/wsl-user-guide/index.html). Keep the training checkout and logs inside the Ubuntu filesystem, for example under `~/src`. Pivot can run on Windows and connect to the WSL simulator over `127.0.0.1`.
+
+Start with [Unitree RL MJLab](https://github.com/unitreerobotics/unitree_rl_mjlab/tree/f954f6e28d214153a340e43e475853cbcc16df88) in a separate Python environment inside Ubuntu. Use a CUDA-enabled PyTorch build that supports the RTX 5090. Follow the installation instructions at that revision, then run a short GPU smoke test from the Unitree checkout. [MJLab documents preliminary WSL support](https://mujocolab.github.io/mjlab/v1.6.0/source/faq.html#does-it-work-on-windows). Use the test below before starting a longer run. If CUDA PyTorch works but MuJoCo Warp fails, native Linux is the MJLab fallback and [native Windows Isaac Lab](https://isaac-sim.github.io/IsaacLab/v2.3.1/source/setup/installation/index.html) is the alternative on this workstation.
 
 ```bash
 nvidia-smi
