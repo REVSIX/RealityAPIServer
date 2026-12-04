@@ -12,6 +12,7 @@ from geometry_msgs.msg import PointStamped, TwistStamped
 from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import PointCloud2
 from sensor_msgs_py.point_cloud2 import create_cloud_xyz32
 from std_msgs.msg import Header, Bool
@@ -220,7 +221,7 @@ def validate_goal(x, y):
 class PhysicsSimulator(Simulator):
     """Publish estimated ROS state and apply planner twists to the virtual robot."""
 
-    def __init__(self, planner, preset, terrain, noise, dropout, latency, adaptive):
+    def __init__(self, planner, preset, terrain, noise, dropout, latency, adaptive, tracker):
         from sensor_msgs.msg import Imu, JointState
         from simulation.go2.commands import ACTIONS, action_targets
         from simulation.go2.drive import approach
@@ -228,7 +229,8 @@ class PhysicsSimulator(Simulator):
         from simulation.go2.physics import Go2Physics, JOINT_NAMES, PRESET_SENSOR_RATE, STANCE
 
         self.physics = Go2Physics(HOME, preset=preset, terrain=terrain, adaptive=adaptive)
-        self.estimator = ScanEstimator(HOME, noise=noise, dropout=dropout, latency=latency)
+        self.estimator = ScanEstimator(HOME, noise=noise, dropout=dropout, latency=latency, tracker=tracker)
+        self.lidar_enabled = True
         self.actions, self.action_targets, self.stance = ACTIONS, action_targets, STANCE
         self.approach = approach
         self.IMU, self.JointState, self.joint_names = Imu, JointState, JOINT_NAMES
@@ -330,7 +332,8 @@ class PhysicsSimulator(Simulator):
         physics = self.physics
         truth = (*physics.data.qpos[:2], self.last_physics["yaw"])
         stamp = self.get_clock().now().to_msg()
-        scan = self.estimator.observe(physics.scan(), truth, physics.data.time, stamp)
+        points = physics.scan() if self.lidar_enabled else []
+        scan = self.estimator.observe(points, truth, physics.data.time, stamp)
         if scan is None or not self.pose_enabled:
             return
         points, captured_at = scan
@@ -343,15 +346,16 @@ class PhysicsSimulator(Simulator):
 
 class Go2Simulation:
     def __init__(self, planner, *, physics=False, preset="demo", terrain="flat",
-                 noise=0., dropout=0., latency=0., adaptive=True):
+                 noise=0., dropout=0., latency=0., adaptive=True, tracker="scan"):
         if (not os.environ.get("ROS_DOMAIN_ID") or os.environ["ROS_DOMAIN_ID"] == "0"
                 or os.environ.get("ROS_AUTOMATIC_DISCOVERY_RANGE") != "LOCALHOST"
                 or os.environ.get("ROS_STATIC_PEERS")):
             raise RuntimeError("Set a dedicated ROS_DOMAIN_ID and localhost-only ROS discovery without static peers.")
-        rclpy.init()
+        # The asyncio server and launcher own process-level shutdown.
+        rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
         self.owner = None
         self.bridge = Bridge(planner, physics)
-        self.simulator = (PhysicsSimulator(planner, preset, terrain, noise, dropout, latency, adaptive)
+        self.simulator = (PhysicsSimulator(planner, preset, terrain, noise, dropout, latency, adaptive, tracker)
                           if physics else Simulator(planner))
         self.physics = physics
         self.queue = deque()
@@ -393,6 +397,11 @@ class Go2Simulation:
             if not isinstance(enabled, bool):
                 raise ValueError("Pose feed state must be true or false.")
             self.simulator.pose_enabled = enabled
+        elif action == "go2_lidar_feed" and self.physics:
+            enabled = request.get("enabled")
+            if not isinstance(enabled, bool):
+                raise ValueError("Lidar feed state must be true or false.")
+            self.simulator.lidar_enabled = enabled
         elif action == "go2_relocalize" and self.physics:
             if self.current or self.simulator.physics.fallen:
                 raise ValueError("Stop the robot before testing relocalization.")
@@ -408,14 +417,8 @@ class Go2Simulation:
             self.simulator.physics.reset(HOME)
             self.simulator.previous_xy = HOME
             self.simulator.previous_yaw = 0.
-            estimator = self.simulator.estimator
-            estimator.pose[:] = (*HOME, 0.)
-            estimator.velocity[:] = 0.
-            estimator.last_fix = None
-            estimator.recover = False
-            estimator.pending.clear()
-            estimator.mapping.clear()
-            estimator.next_map = 0.
+            self.simulator.estimator.reset(HOME)
+            self.simulator.lidar_enabled = True
             self.bridge.pose_time = None
             self.bridge.status = "waiting for pose"
             self.bridge.trail.clear()
@@ -439,6 +442,7 @@ class Go2Simulation:
             estimate = sim.estimator.pose
             truth = sim.last_physics
             result.update(physics=truth, localization_score=sim.estimator.last_score,
+                          localization_tracker=sim.estimator.tracker, lidar_enabled=sim.lidar_enabled,
                           recovering=sim.estimator.recover,
                           position_error_m=math.dist(truth["qpos"][:2], estimate[:2]) if truth else None,
                           heading_error_rad=math.remainder(truth["yaw"] - estimate[2], 2 * math.pi) if truth else None,

@@ -76,6 +76,11 @@ async def check(port, capture, detour):
             await wait(lambda s: abs(math.remainder(s["physics"]["yaw"] - turning_yaw, 2 * math.pi)) > 0.35)
             await request("cancel")
             stopped = await wait(lambda s: s["status"] == "cancelled" and s["pose"]["speed"] < 0.075)
+            await request("goal", x=4.3, y=13.7)
+            await request("lidar_feed", enabled=False)
+            await wait(lambda s: s["status"] == "stale pose" and s["commanded_mps"] == 0.)
+            await request("lidar_feed", enabled=True)
+            await wait(lambda s: not s["stale"])
             print(f"Walk, turn, cancel, wave, heart and forward jump passed at pose {stopped['pose']}")
             print(f"{len(contact_patterns)} foot contact patterns, {max_knee_motion:.2f} rad knee movement, "
                   f"{len(grid['cells'])} map cells, recovery error {recovered['position_error_m']:.3f} m")

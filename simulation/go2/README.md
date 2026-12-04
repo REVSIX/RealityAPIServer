@@ -38,7 +38,9 @@ Open the dashboard with `port=65443` and use the same port in Pivot. The launch 
 | `/reality_go2/ground_truth` | `nav_msgs/Odometry`, `map` → `ground_truth_vehicle` | Physics pose for replay and scoring |
 | `/reality_go2/imu`, `/reality_go2/joint_states` | `sensor_msgs/Imu` and `JointState`, `vehicle` | Simulated orientation, angular rate, vertical acceleration, encoders and effort |
 
-The estimator reuses Reality API's `WallGrid`, branch-and-bound recovery, and occupancy grid with a fixed room frame. This is known-map localization with incremental scan mapping. New room discovery, loop closure, simulated Point-LIO, and testing the production dog particle filter live are separate experiments. Lidar noise, dropouts and latency are available as `--go2-lidar-noise`, `--go2-lidar-dropout`, and `--go2-lidar-latency` arguments after `physics`. Seeded noise makes replay inputs reproducible.
+The estimator runs on the server and reuses Reality API's `WallGrid`, branch-and-bound recovery, and occupancy grid with a fixed room frame. `--go2-localizer amcl` selects the existing adaptive Monte Carlo particle filter for tracking. Both modes use dog-height rays and match against the static blockout. The live dog has a separate `Dog` pipeline that slices incoming 3D clouds, accumulates them with ICP, and aligns them to room walls through `StaticLocalizer`. The simulator publishes its own estimated odometry for the ROS planner and maintains a separate observed grid. New room discovery, loop closure, and simulated Point-LIO are separate experiments.
+
+Run **Occlude simulated lidar** under **Test the connection** to check stale localization and the motion gate. Add `--go2-lidar-noise`, `--go2-lidar-dropout`, and `--go2-lidar-latency` after the launcher mode to simulate imperfect measurements. Seeded noise makes replay inputs reproducible.
 
 ## Commands and fidelity
 

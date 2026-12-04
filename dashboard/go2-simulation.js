@@ -37,6 +37,7 @@ panel.innerHTML = `
     <details><summary>Test the connection</summary>
       <button id="go2-pose">Pause pose feed</button>
       <button id="go2-socket">Disconnect controller</button>
+      <button id="go2-lidar-feed" hidden>Occlude simulated lidar</button>
       <button id="go2-relocalize" hidden>Test localization recovery</button>
       <button id="go2-reset" hidden>Reset virtual robot</button>
     </details>
@@ -150,6 +151,9 @@ function render() {
   el("go2-mission").hidden = !isPhysics;
   el("go2-map-control").hidden = !isPhysics;
   el("go2-relocalize").hidden = !isPhysics;
+  el("go2-lidar-feed").hidden = !isPhysics;
+  el("go2-lidar-feed").disabled = !connected;
+  el("go2-lidar-feed").textContent = state?.lidar_enabled === false ? "Restore simulated lidar" : "Occlude simulated lidar";
   el("go2-reset").hidden = !isPhysics;
   el("go2-relocalize").disabled = !connected || !!state?.active;
   el("go2-reset").disabled = !connected;
@@ -233,6 +237,7 @@ el("go2-play").onclick = () => action("go2_action", { name: el("go2-motion").val
 el("go2-run").onclick = () => action("go2_plan", { steps: draft });
 el("go2-clear").onclick = () => { draft.length = 0; updateDraft(); };
 el("go2-relocalize").onclick = () => action("go2_relocalize");
+el("go2-lidar-feed").onclick = () => action("go2_lidar_feed", { enabled: !state.lidar_enabled });
 el("go2-reset").onclick = () => action("go2_reset");
 el("go2-show-map").onchange = draw;
 pause.onclick = async () => {

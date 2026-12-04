@@ -285,6 +285,7 @@ if __name__ == "__main__":
     cli.add_argument("--go2-lidar-noise", type=float, default=0., help="Lidar standard deviation in meters")
     cli.add_argument("--go2-lidar-dropout", type=float, default=0., help="Fraction of simulated scans lost")
     cli.add_argument("--go2-lidar-latency", type=float, default=0., help="Lidar latency in seconds")
+    cli.add_argument("--go2-localizer", choices=("scan", "amcl"), default="scan")
     cli.add_argument("--go2-fixed-clearance", action="store_true")
     options = cli.parse_args()
     if not (0 <= options.go2_lidar_noise <= 0.3 and 0 <= options.go2_lidar_dropout <= 1
@@ -294,7 +295,7 @@ if __name__ == "__main__":
         "physics": options.go2_backend == "physics", "preset": options.go2_preset,
         "terrain": options.go2_terrain, "noise": options.go2_lidar_noise,
         "dropout": options.go2_lidar_dropout, "latency": options.go2_lidar_latency,
-        "adaptive": not options.go2_fixed_clearance,
+        "adaptive": not options.go2_fixed_clearance, "tracker": options.go2_localizer,
     }
     asyncio.run(main(options.host or ("127.0.0.1" if options.go2_sim else HOST), options.port,
                      options.go2_sim, simulation_options))
