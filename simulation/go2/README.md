@@ -90,6 +90,16 @@ python scripts/train.py Unitree-GO2-Flat --env.scene.num-envs=256 --agent.max-it
 
 The stock task is a bare-Go2 training smoke test. Save the checkpoint and exported ONNX together with the environment and deployment configuration. The Reality API adapter for the current public ONNX file expects that file's joint order, observations, action scaling and gains. Compare the exported model's contract before loading a newly trained policy. The loaded EDU Plus training task still needs the mounted D1-550, lidar, bracket and compute payload modeled.
 
+Play the most recent stock Go2 checkpoint from the Unitree checkout.
+
+```bash
+checkpoint="$(find logs/rsl_rl/go2_velocity -type f -name 'model_*.pt' -printf '%T@ %p\n' | sort -rn | sed -n '1s/^[^ ]* //p')"
+test -n "$checkpoint" && python scripts/play.py Unitree-GO2-Flat \
+  --checkpoint-file "$checkpoint" --num-envs=1 --viewer=viser
+```
+
+Open the localhost address printed by Viser on the workstation. In each run, `params/env.yaml` and `params/agent.yaml` capture the effective configuration. Unitree's public Go2 MJLab tasks cover flat and rough terrain velocity tracking. The [Go2 Sport SDK](https://github.com/unitreerobotics/unitree_sdk2/blob/main/include/unitree/robot/go2/sport/sport_client.hpp) exposes named actions such as Hello, Heart and BackFlip. The public Go2 MJLab tasks and Sport SDK do not provide the training recipes for those firmware motions.
+
 ## Reproduce the checks
 
 ```bash
